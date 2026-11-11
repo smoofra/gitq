@@ -490,3 +490,54 @@ def test_continue_after_a_reset_during_a_conflict(repo: Git):
     # the rebase rolled back rather than losing a patch
     assert repo.log() == before
     assert not repo.so("git status --porcelain")
+
+
+def _diverged(repo: Git) -> None:
+    repo.c("a", filename="f", content="0")
+    repo.s("git branch side")
+    repo.c("m1", filename="f", content="1")
+    repo.c("m2", filename="f", content="2")
+    repo.s("git checkout -q side")
+    repo.c("s1", filename="f", content="x")
+
+
+def test_status_no_operation(repo: Git):
+    repo.c("a")
+    assert repo.so("git queue status") == "no gitq operation in progress"
+
+
+def test_status_git_cherry_pick(repo: Git):
+    _diverged(repo)
+    repo.s("git cherry-pick master~2..master; [[ $? != 0 ]]")
+    out = repo.so("git queue status")
+    assert "A git cherry-pick is in progress." in out
+    assert "cherry-picking " + repo.abbrev(repo.sha("master~1")) + " m1" in out
+    assert "1 more commit to go" in out
+    assert "both modified:  f" in out
+
+
+def test_status_git_revert(repo: Git):
+    _diverged(repo)
+    repo.s("git checkout -q master")
+    repo.s("git revert --no-edit HEAD~1; [[ $? != 0 ]]")
+    out = repo.so("git queue status")
+    assert "A git revert is in progress." in out
+    assert "reverting " + repo.abbrev(repo.sha("master~1")) + " m1" in out
+
+
+def test_status_git_merge(repo: Git):
+    _diverged(repo)
+    repo.s("git merge master; [[ $? != 0 ]]")
+    out = repo.so("git queue status")
+    assert "A git merge is in progress." in out
+    assert "merging " + repo.abbrev(repo.sha("master")) + " m2" in out
+    assert "into side" in out
+
+
+def test_status_git_rebase(repo: Git):
+    _diverged(repo)
+    repo.s("git rebase master; [[ $? != 0 ]]")
+    out = repo.so("git queue status")
+    assert "A git rebase is in progress." in out
+    assert "rebasing side onto " + repo.abbrev(repo.sha("master")) + " m2" in out
+    assert "stopped at " + repo.abbrev(repo.sha("side")) + " s1 (commit 1 of 1)" in out

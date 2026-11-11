@@ -482,6 +482,89 @@ class Git:
     def merge_in_progress(self) -> bool:
         return (self.gitdir / "MERGE_HEAD").exists()
 
+    def _read_state(self, *path: str) -> str | None:
+        "Read a state file in the git directory, if it exists"
+        try:
+            return self.gitdir.joinpath(*path).read_text().strip()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+
+    def _describe(self, sha: str) -> str:
+        try:
+            return self.commit(sha).summary
+        except GitFailed:
+            return sha
+
+    def operation_in_progress(self) -> List[str]:
+        """
+        Describe a plain git rebase, am, merge, cherry-pick or revert that is
+        in progress, as lines of text.  Returns an empty list if there isn't one.
+        """
+        lines: List[str] = []
+
+        for backend in ("rebase-merge", "rebase-apply"):
+            if not (self.gitdir / backend).is_dir():
+                continue
+            if backend == "rebase-apply" and (self.gitdir / backend / "applying").exists():
+                lines.append("A git am is in progress.")
+                num, end = self._read_state(backend, "next"), self._read_state(backend, "last")
+                if num and end:
+                    lines.append(f"  applying patch {num} of {end}")
+                return lines
+            lines.append("A git rebase is in progress.")
+            head_name = self._read_state(backend, "head-name") or "detached HEAD"
+            head_name = head_name.removeprefix("refs/heads/")
+            onto = self._read_state(backend, "onto")
+            lines.append(f"  rebasing {head_name} onto {self._describe(onto) if onto else '?'}")
+            if backend == "rebase-merge":
+                num, end = self._read_state(backend, "msgnum"), self._read_state(backend, "end")
+            else:
+                num, end = self._read_state(backend, "next"), self._read_state(backend, "last")
+            if (rebase_head := self._read_state("REBASE_HEAD")) is not None:
+                where = f"stopped at {self._describe(rebase_head)}"
+            else:
+                where = "stopped"
+            if num and end:
+                where += f" (commit {num} of {end})"
+            lines.append("  " + where)
+            return lines
+
+        if (merge_heads := self._read_state("MERGE_HEAD")) is not None:
+            lines.append("A git merge is in progress.")
+            into = self.branch() or self.abbrev(self.sha("HEAD"))
+            for sha in merge_heads.split():
+                lines.append(f"  merging {self._describe(sha)}")
+            lines.append(f"     into {into}")
+            return lines
+
+        for verb, gerund, head in (
+            ("cherry-pick", "cherry-picking", "CHERRY_PICK_HEAD"),
+            ("revert", "reverting", "REVERT_HEAD"),
+        ):
+            if (sha := self._read_state(head)) is not None:
+                lines.append(f"A git {verb} is in progress.")
+                lines.append(f"  {gerund} {self._describe(sha)}")
+                break
+
+        # A multi-commit cherry-pick or revert keeps going after each commit
+        # is resolved, so it is still in progress even with no *_HEAD.
+        if (todo := self._read_state("sequencer", "todo")) is not None:
+            remaining = [
+                line for line in todo.splitlines() if line.strip() and not line.startswith("#")
+            ]
+            if not lines:
+                verb = (
+                    "revert" if remaining and remaining[0].startswith("revert") else "cherry-pick"
+                )
+                lines.append(f"A git {verb} is in progress.")
+            if lines[-1].startswith("  "):
+                remaining = remaining[1:]  # the first one is the one that stopped
+            if remaining:
+                s = "" if len(remaining) == 1 else "s"
+                lines.append(f"  {len(remaining)} more commit{s} to go")
+
+        return lines
+
     def unique_parent(self, commit: Commit) -> Commit:
         if len(commit.parents) != 1:
             raise MergeFound(f"{commit} is a merge")

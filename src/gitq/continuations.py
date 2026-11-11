@@ -262,7 +262,11 @@ class Main:
 
     def status(self) -> None:
         if not self.git.continuation.exists():
-            Output.print("no operation in progress")
+            Output.print("No GitQ operation in progress")
+            if operation := self.git.operation_in_progress():
+                Output.print()
+                for line in operation:
+                    Output.print(line)
             self.print_conflicts()
             return
         with open(self.git.continuation, "r") as f:
