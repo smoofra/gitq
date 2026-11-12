@@ -242,6 +242,29 @@ def test_commit_binary_file(repo: Git):
     assert (repo / "blob.bin").read_bytes() == bytes(reversed(range(256))) * 4
 
 
+def test_commit_body_looks_like_a_diff(repo: Git):
+    repo.c("0")
+    repo.s("git branch -m base")
+    repo.s("git checkout -q -b q")
+    repo.c("a")
+    repo.w("a", "changed")
+    repo("add", "a")
+    message = "change a\n\nthe whole\ndiff is one line\n---\nand this is still the body\n"
+    repo("commit", "-q", "-m", message)
+
+    repo.s("git queue init base")
+    repo.s("git queue rebase")
+    q_sha = repo.sha("HEAD")
+
+    # the round-trip check inside `commit` is what would fail if the body were cut short
+    repo.s("git queue commit -m 1 -b mq")
+
+    repo.s("git checkout -q mq")
+    repo.s("git queue edit")
+    assert repo.sha("HEAD") == q_sha
+    assert repo.commit("HEAD").message == message
+
+
 def test_status_shows_conflicts(repo: Git):
     repo.c("a")
     repo.s("git branch base HEAD")

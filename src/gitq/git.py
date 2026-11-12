@@ -91,6 +91,9 @@ class StatusEntry(NamedTuple):
 # The trailer that marks a commit as one this tool made, and says what for.
 GITQ_TYPE = "GitQ-Type"
 
+# The patch file header that says how many lines of the payload are the commit body.
+GITQ_BODY_LINES = "GitQ-Body-Lines"
+
 # Unmerged `git status --porcelain` codes, with the descriptions git itself uses.
 CONFLICT_DESCRIPTIONS = {
     "DD": "both deleted",
@@ -179,6 +182,10 @@ class Commit(object):
         return self.summary
 
     def make_patch_file(self, directory: Path, *, index: Tuple[int, int] | None = None) -> Path:
+        # The body can contain lines like "---" or "diff ...", so nothing in the
+        # text reliably marks where it ends and the diff begins.  Say how long it is.
+        body = self.git("log", "-1", "-z", "--format=%b", self.sha, quiet=True).removesuffix("\0")
+        body_lines = body.count("\n")
         format = (
             "From %H Mon Sep 17 00:00:00 2001"
             + "%nFrom: %aN <%aE>"
@@ -187,6 +194,7 @@ class Commit(object):
             + "%nGitQ-Committer: %cN <%cE>"
             + "%nGitQ-CommitterDate: %cD"
             + "%nGitQ-Parents: %P"
+            + f"%n{GITQ_BODY_LINES}: {body_lines}"
             + "%n%n%b"
         )
         filename = self.git("log", "-1", "--format=%f", self.sha, quiet=True).strip() + ".patch"

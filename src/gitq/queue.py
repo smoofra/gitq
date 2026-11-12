@@ -11,7 +11,7 @@ import re
 import yaml
 
 from .output import Output
-from .git import Git, Commit, GitFailed, UserError, Sha, Ref, Branch, GITQ_TYPE
+from .git import Git, Commit, GitFailed, UserError, Sha, Ref, Branch, GITQ_TYPE, GITQ_BODY_LINES
 from .continuations import (
     EditBranch,
     Step,
@@ -618,8 +618,12 @@ class Queue:
         if not parents or not isinstance(body_raw, str) or not m:
             raise ValueError(f"bad patch: {patch_path}")
         sha0 = Sha(m.group(1))
-        sep = re.search(r"\n---\n|\ndiff ", body_raw)
-        body = body_raw[: sep.start()].strip() if sep else body_raw.strip()
+        if (body_lines := msg[GITQ_BODY_LINES]) is not None:
+            body = "\n".join(body_raw.split("\n")[: int(body_lines)]).strip()
+        else:
+            # patch files written before GitQ-Body-Lines existed
+            sep = re.search(r"\n---\n|\ndiff ", body_raw)
+            body = body_raw[: sep.start()].strip() if sep else body_raw.strip()
         commit_message = title + "\n" if not body else title + "\n\n" + body + "\n"
 
         git.env.update(
