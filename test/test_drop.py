@@ -45,6 +45,19 @@ def test_drop_conflict(repo: Git):
     assert repo.log() == ["a", "b", "d", "e"]
 
 
+def test_drop_conflict_no_edit(repo: Git):
+    """With --no-edit, a conflict is an error, and the branch is left as it was."""
+    repo.c("a")
+    repo.w("shared", "from_c")
+    repo.s("git add shared && git commit -q -m c")
+    repo.w("shared", "from_e")
+    repo.s("git add shared && git commit -q -m e")
+
+    repo.s("git drop --no-edit :/c", check_error="Drop failed")
+    assert repo.log() == ["a", "c", "e"]
+    assert repo.is_clean()
+
+
 def test_drop_conflict_resolved_to_empty(repo: Git):
     """A resolution that leaves nothing to commit keeps the commit, empty."""
     repo.c("a")

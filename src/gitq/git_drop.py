@@ -5,7 +5,7 @@ import argparse
 
 from . import continuations
 from .continuations import EditBranch, PickCherries, Abort, Skip, Defer
-from .git import UserError
+from .git import GitFailed, UserError
 from .git_swap import collect_cherries, checkout_baseline
 
 
@@ -75,8 +75,11 @@ class Main(continuations.Main):
             parent = self.git.unique_parent_or_root(commit)
             with EditBranch(message="git-drop"):
                 with checkout_baseline(parent.sha if parent else None, git=self.git):
-                    with PickCherries(cherries=cherries, edit=args.edit):
-                        pass
+                    try:
+                        with PickCherries(cherries=cherries, edit=args.edit):
+                            pass
+                    except GitFailed as e:
+                        raise UserError(f"Drop failed: {e}") from e
 
 
 main = Main()
