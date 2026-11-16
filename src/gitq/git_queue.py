@@ -125,13 +125,20 @@ class Main(continuations.Main):
             dest="user_merges",
         )
         rebase_parser.add_argument(
+            "--local",
             "--use-local",
             action="store_true",
             default=None,
-            help="use local branches tracking baseline if one exists",
+            dest="use_local",
+            help="use local branches tracking baseline if one exists (default)",
         )
         rebase_parser.add_argument(
-            "--no-use-local", action="store_false", default=None, dest="use_local"
+            "--no-local",
+            "--no-use-local",
+            action="store_false",
+            default=None,
+            dest="use_local",
+            help="use remote baselines even if a local branch tracks them",
         )
 
         subs.add_parser(

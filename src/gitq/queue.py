@@ -721,7 +721,7 @@ class RebaseOne(Step):
                     tracked = f"{remote}/{b.ref.removeprefix('refs/heads/')}"
                     Output.print(
                         f"Using local branch {branch}, which tracks {tracked}, as a baseline."
-                        f"  Pass --no-use-local to use {tracked} instead."
+                        f"  Pass --no-local to use {tracked} instead."
                     )
             q.qf.baselines = [refresh_baseline(b, git=self.git, opts=self.opts) for b in self.onto]
         else:

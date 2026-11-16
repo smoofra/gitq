@@ -1017,13 +1017,13 @@ def test_use_local(remote_repo):
     local.c("x")
 
     local.s("git checkout -q work")
-    out = local.so("git queue rebase --use-local")
+    out = local.so("git queue rebase --local")
     assert "Using local branch base, which tracks origin/base, as a baseline." in out
     assert local.log() == ["0", "x", "baseline", "1"]
 
 
 def test_no_use_local(remote_repo):
-    """--no-use-local fetches from remote and rebases onto the new remote baseline"""
+    """--no-local fetches from remote and rebases onto the new remote baseline"""
     local, remote = remote_repo
 
     remote.c("0")
@@ -1041,7 +1041,7 @@ def test_no_use_local(remote_repo):
     r2 = remote.sha("base")
 
     # --no-use-local: fetches from remote, baseline advances to r2
-    out = local.so("git queue rebase --no-use-local")
+    out = local.so("git queue rebase --no-local")
     assert "Using local branch" not in out
     assert local.qf.baselines[0].sha == r2
     assert local.log() == ["0", "x", "baseline", "1"]
