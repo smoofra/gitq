@@ -713,6 +713,16 @@ class RebaseOne(Step):
                 self.onto = self.opts.onto
 
         if self.opts.refresh:
+            for b in self.onto:
+                if local := local_branch_for_baseline(b, git=self.git, opts=self.opts):
+                    assert b.ref and b.remote
+                    branch = self.git.abbrev_symbolic(local)
+                    remote = self.git.find_remote(b.remote) or b.remote
+                    tracked = f"{remote}/{b.ref.removeprefix('refs/heads/')}"
+                    Output.print(
+                        f"Using local branch {branch}, which tracks {tracked}, as a baseline."
+                        f"  Pass --no-use-local to use {tracked} instead."
+                    )
             q.qf.baselines = [refresh_baseline(b, git=self.git, opts=self.opts) for b in self.onto]
         else:
             q.qf.baselines = list(self.onto)
@@ -1212,11 +1222,18 @@ class MergeBaselines(Step, Continuation):
             raise Suspend(status=m.status)
 
 
+def local_branch_for_baseline(baseline: Baseline, *, git: Git, opts: RebaseOptions) -> Ref | None:
+    "The local branch tracking a remote baseline, which refresh_baseline uses in its place"
+    if baseline.ref is None or not baseline.remote or not opts.use_local:
+        return None
+    return git.find_local(baseline.ref, baseline.remote)
+
+
 def refresh_baseline(baseline: Baseline, *, git: Git, opts: RebaseOptions) -> Baseline:
     if baseline.ref is None:
         return baseline
     elif baseline.remote:
-        if opts.use_local and (local := git.find_local(baseline.ref, baseline.remote)):
+        if local := local_branch_for_baseline(baseline, git=git, opts=opts):
             fetched = local
         elif baseline.ref.startswith("refs/heads/") and (name := git.find_remote(baseline.remote)):
             git.fetch(name)
