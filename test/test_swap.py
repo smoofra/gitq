@@ -1,3 +1,5 @@
+import re
+
 from .fixtures import Git, repo
 
 _ = repo
@@ -803,3 +805,45 @@ def test_squash_message_requires_squash(repo: Git):
     repo.c("a")
     # argparse errors go to stderr
     repo.s("git swap -m x 2>&1", check_error="only for --squash")
+
+
+def test_status_suggests_squash(repo: Git):
+    "A conflict only in lines the swapped-past commit added suggests squashing"
+    repo.w("a", "1\n2\n3")
+    repo.s("git add . && git commit -q -m 0")
+    repo.w("a", "1\n2\nnew\n3")
+    repo.s("git add . && git commit -q -m b")
+    repo.w("a", "1\n2\nNEW\n3")
+    repo.s("git add . && git commit -q -m B")
+    repo.s("git swap; [[ $? = 2 ]]")
+    for command in ("git swap --status", "git queue status"):
+        out = repo.so(command)
+        assert re.search(
+            r"lines added by\n\t\w+ b\nso this commit only revises it:\n\t\w+ B\n", out
+        )
+        assert "`git swap --squash`" in out
+    repo.w("a", "garbage")  # a half-written resolution doesn't matter
+    assert "`git swap --squash`" in repo.so("git swap --status")
+    repo.s("EDITOR=false git swap --squash --no-edit-message")
+    assert repo.log() == ["0", "b"]
+    assert repo.r("a") == "1\n2\nNEW\n3"
+
+
+def test_status_suggests_squash_new_file(repo: Git):
+    "Revising a file the swapped-past commit created suggests squashing"
+    squashable(repo)
+    assert "`git swap --squash`" in repo.so("git swap --status")
+
+
+def test_status_no_squash_hint(repo: Git):
+    "A conflict in lines that were already there is a real conflict"
+    repo.w("a", "x")
+    repo.s("git add . && git commit -q -m 0")
+    repo.w("a", "y")
+    repo.s("git add . && git commit -q -m b")
+    repo.w("a", "z")
+    repo.s("git add . && git commit -q -m B")
+    repo.s("git swap; [[ $? = 2 ]]")
+    out = repo.so("git swap --status")
+    assert "Unmerged paths:" in out
+    assert "--squash" not in out

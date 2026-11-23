@@ -647,6 +647,56 @@ class Git:
         lines = self.cmd(["git", "ls-files", "--unmerged"], quiet=True).splitlines()
         return {line.strip().split("\t", 1)[1] for line in lines}
 
+    def conflicts_have_empty_ours(self) -> bool:
+        """
+        True if there are unmerged paths, and in every conflict hunk the
+        "ours" side is empty -- that is, every conflict is a change to lines
+        that HEAD doesn't have at all.
+
+        The conflicts are recomputed from the stages in the index, so this
+        isn't fooled by a resolution the user has half-written in the
+        working tree.
+        """
+        stages: dict[str, dict[str, str]] = {}
+        out = self("ls-files", "--unmerged", "-z", quiet=True)
+        for entry in out.split("\0"):
+            if not entry:
+                continue
+            info, path = entry.split("\t", 1)
+            _, sha, stage = info.split()
+            stages.setdefault(path, {})[stage] = sha
+        if not stages:
+            return False
+        empty = self("hash-object", "-t", "blob", os.devnull, quiet=True).strip()
+        marker = 32
+        for path, blobs in stages.items():
+            ours, base, theirs = (blobs.get(stage, empty) for stage in "213")
+            cmd = ["git", "-c", "merge.conflictStyle=merge", "merge-file", "-p"]
+            cmd += [f"--marker-size={marker}", "--object-id"]
+            p = subprocess.run(
+                [*cmd, ours, base, theirs],
+                cwd=self.directory,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                env=self.env,
+            )
+            # merge-file exits with the number of conflicts (at most 127), or
+            # with a negative number on error, which the shell sees as 128+.
+            # A path that merges cleanly here conflicted some other way, like
+            # a rename, and we can't say anything about it.
+            if not 0 < p.returncode < 128:
+                return False
+            in_ours = False
+            for line in p.stdout.splitlines():
+                if line.startswith("<" * marker):
+                    in_ours = True
+                elif line.startswith("=" * marker):
+                    in_ours = False
+                elif in_ours:
+                    return False
+        return True
+
     def find_remote(self, url: str) -> str | None:
         for line in self.cmd(["git", "remote", "-v"], quiet=True).splitlines():
             name, urlpart = line.rstrip().split("\t")

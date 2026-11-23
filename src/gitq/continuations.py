@@ -260,6 +260,32 @@ class Main:
         for desc, path in conflicts:
             Output.print(f"  {desc + ':':<{width + 3}}{path}")
 
+    def print_squash_hint(self, j: Continuations) -> None:
+        """
+        A swap is cherry-picking commit A onto the parent of commit B, the
+        commit it is swapping past.  If the parent's side of every conflict
+        is empty, then each conflict is A changing lines that B added.  A
+        is really a revision of B, so suggest squashing them.
+        """
+        # Squash is only resumable while a swap is in progress.
+        if j.tool != "git-swap" or "Squash" not in j.ok_resumes:
+            return
+        if not self.git.conflicts_have_empty_ours():
+            return
+        Output.print()
+        try:
+            A = self.git.commit("CHERRY_PICK_HEAD")
+            B = self.git.unique_parent(A)
+        except (GitFailed, MergeFound):
+            Output.print("Every conflict is in lines added by the commit being swapped past,")
+            Output.print("so the commit being swapped down only revises it.")
+        else:
+            Output.print("Every conflict is in lines added by")
+            Output.print(f"\t{B.summary}")
+            Output.print("so this commit only revises it:")
+            Output.print(f"\t{A.summary}")
+        Output.print("Consider squashing them with `git swap --squash`.")
+
     def status(self) -> None:
         if not self.git.continuation.exists():
             Output.print("No GitQ operation in progress")
@@ -278,6 +304,7 @@ class Main:
             if isinstance(c, Heading):
                 Output.print(f" * {c.message}")
         self.print_conflicts()
+        self.print_squash_hint(j)
         Output.print()
         Output.print(j.status)
         if j.continue_command:
