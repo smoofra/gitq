@@ -33,7 +33,9 @@ The earlier message still comes first either way.
 With --to TARGET, first swaps COMMIT down or up the stack until it is
 next to TARGET, and then squashes COMMIT into TARGET.  TARGET is the
 commit that survives, as with --up.  If a swap conflicts, resolve it and
-continue with `git squash --continue`.
+continue with `git squash --continue`.  If you instead stop the swap with
+`git swap --stop`, or squash it with `git swap --squash`, COMMIT is left
+where it got to, and not squashed into TARGET.
 
 With --fixup/-f, the message of the commit being squashed is discarded and
 only the message of the one it is squashed into is kept (like git commit
@@ -79,12 +81,16 @@ class Main(continuations.Main):
         parser.add_argument(
             "--abort", action="store_true", help="give up and restore git to original state"
         )
+        parser.add_argument("--status", action="store_true", help="print status")
         add_message_args(parser, "--no-edit")
         args = parser.parse_args()
 
-        if args.resume or args.abort:
-            if args.commit or args.resume and args.abort:
-                parser.error("--continue and --abort take no other arguments")
+        if args.resume or args.abort or args.status:
+            if args.commit or sum((args.resume, args.abort, args.status)) > 1:
+                parser.error("--continue, --abort and --status take no other arguments")
+            if args.status:
+                self.status()
+                return
             self.resume(Abort() if args.abort else None)
             return
 

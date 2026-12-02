@@ -1,3 +1,5 @@
+import re
+
 from .fixtures import Git, repo
 
 _ = repo
@@ -265,3 +267,38 @@ def test_squash_to_abort(repo: Git):
     repo.s("git squash --abort")
     assert repo.sha("HEAD") == sha
     assert repo.is_clean()
+
+
+def stuck_squash_to(repo: Git) -> str:
+    "Start squashing X into a, which conflicts when X swaps past x."
+    repo.c("a")
+    repo.c("x", content="x")
+    repo.c("b")
+    repo.c("X", filename="x", content="x\nX")
+    repo.c("c")
+    sha = repo.sha("HEAD")
+    repo.s("git squash --fixup :/X --to :/a; [[ $? = 2 ]]")
+    return sha
+
+
+def test_squash_to_status(repo: Git):
+    stuck_squash_to(repo)
+    status = repo.so("git squash --status")
+    assert "git-squash operation is in progress" in status
+    assert "git squash --continue" in status
+
+
+def test_squash_to_stop(repo: Git):
+    sha = stuck_squash_to(repo)
+    out = repo.so("git swap --stop")
+    assert re.search(r"Stopped before reaching\n\t\w+ a\nand was not squashed into it.", out)
+    assert "".join(repo.log()) == "axXbc"
+    assert repo.t(f"git diff --quiet {sha} HEAD")
+
+
+def test_squash_to_squashed_short(repo: Git):
+    sha = stuck_squash_to(repo)
+    out = repo.so("git swap --fixup")
+    assert "Squashed into the commit it was being swapped past" in out
+    assert "".join(repo.log()) == "axbc"
+    assert repo.t(f"git diff --quiet {sha} HEAD")

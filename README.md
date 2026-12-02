@@ -285,7 +285,10 @@ earlier one's.  The earlier message still comes first either way.
 
 `git squash COMMIT --to TARGET` swaps COMMIT until it is next to TARGET, and
 then squashes it into TARGET.  TARGET is the commit that survives.  If a swap
-conflicts, resolve it and continue with `git squash --continue`.
+conflicts, resolve it and continue with `git squash --continue`, or check on it
+with `git squash --status`.  If you instead stop the swap with `git swap --stop`,
+or squash it with `git swap --squash`, COMMIT is left where it got to, and not
+squashed into TARGET.
 
 The combined message is opened in your editor; `--no-edit` keeps it as is,
 and `--message`/`-m` or `--file`/`-F` replace it without an editor.  With

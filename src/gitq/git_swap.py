@@ -54,6 +54,11 @@ class Stop(Resume):
     most recent swap operation and push everything back onto the branch.
     """
 
+    def __init__(self, *, squashed: bool = False) -> None:
+        super().__init__()
+        # the swap was replaced by a squash or fixup, rather than abandoned
+        self.squashed = squashed
+
 
 class Squash(Resume):
     """
@@ -155,7 +160,7 @@ class OrSquash(Continuation):
                 keep = A if fixup.up else B
                 self.git.cmd(["git", "commit", "--allow-empty", "--reuse-message", keep.sha])
             if self.stop:
-                raise Stop
+                raise Stop(squashed=True)
         except Squash as squash:
             A = self.git.commit(self.head)
             B = self.git.unique_parent(A)
@@ -181,7 +186,7 @@ class OrSquash(Continuation):
                 ) as git:
                     git.cmd(cmd, interactive=squash.edit)
             if self.stop:
-                raise Stop
+                raise Stop(squashed=True)
 
 
 @dataclass
@@ -249,8 +254,11 @@ class KeepGoing(Continuation):
             except SwapFailed:
                 if self.to is not None:
                     raise
-            except (MergeFound, Stop):
+            except MergeFound:
                 pass
+            except Stop as stop:
+                if self.then:
+                    report_stopped_short(stop, to=self.to, git=self.git)
             else:
                 if self.then:
                     self.then.run()
@@ -285,8 +293,9 @@ class KeepGoingUp(Continuation):
             except SwapFailed:
                 if self.to is not None:
                     raise
-            except Stop:
-                pass
+            except Stop as stop:
+                if self.then:
+                    report_stopped_short(stop, to=self.to, git=self.git)
             else:
                 if self.then:
                     cherry, *self.cherries = self.cherries
@@ -294,6 +303,18 @@ class KeepGoingUp(Continuation):
                     self.then.run()
         for cherry in self.cherries:
             self.git.cmd(["git", "cherry-pick", "--quiet", "--allow-empty", cherry])
+
+
+def report_stopped_short(stop: Stop, *, to: Sha | None, git: Git) -> None:
+    "Say that the user stopped a `--to` swap early, so what was to follow it was not done."
+    assert to is not None
+    target = git.commit(to).summary
+    if stop.squashed:
+        Output.print("Squashed into the commit it was being swapped past, so it never reached")
+    else:
+        Output.print("Stopped before reaching")
+    Output.print(f"\t{target}")
+    Output.print("and was not squashed into it.")
 
 
 def collect_cherries(
