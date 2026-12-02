@@ -192,3 +192,76 @@ def test_squash_drops_the_defer_marks(repo: Git):
     assert repo.log() == ["a"]
     assert repo.commit("HEAD").gitq_type is None
     assert repo.commit("HEAD").message == "a\n\nb\n"
+
+
+def test_squash_to_down(repo: Git):
+    for c in "abcdef":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("EDITOR=false git squash --no-edit :/e --to :/b")
+    assert "".join(repo.log()) == "abcdf"
+    assert repo.commit(":/b").message == "b\n\ne\n"
+    assert repo.t(f"git diff --quiet {sha} HEAD")
+
+
+def test_squash_to_up(repo: Git):
+    for c in "abcdef":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("EDITOR=false git squash --no-edit :/b --to :/e")
+    assert "".join(repo.log()) == "acdbf"
+    assert repo.commit(":/b").message == "b\n\ne\n"
+    assert repo.t(f"git diff --quiet {sha} HEAD")
+
+
+def test_squash_to_keeps_the_target(repo: Git):
+    repo.c("a")
+    repo.s("git -c user.name=Target -c user.email=t@e commit -q --allow-empty -m target")
+    repo.c("b")
+    repo.s("git -c user.name=Moved -c user.email=m@e commit -q --allow-empty -m moved")
+    repo.s("git squash --fixup HEAD --to :/target")
+    assert repo.log() == ["a", "target", "b"]
+    assert repo.commit("HEAD^").author.startswith("Target <t@e>")
+
+    repo.s("git -c user.name=Moved -c user.email=m@e commit -q --allow-empty -m moved")
+    repo.s("EDITOR=false git squash --no-edit :/target --to :/moved")
+    assert repo.log() == ["a", "b", "target"]
+    assert repo.commit("HEAD").author.startswith("Moved <m@e>")
+    assert repo.commit("HEAD").message == "target\n\nmoved\n"
+
+
+def test_squash_to_adjacent(repo: Git):
+    for c in "abcd":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("git squash --fixup :/c --to :/b")
+    assert "".join(repo.log()) == "abd"
+    repo.s("git squash --fixup :/a --to :/b")
+    assert "".join(repo.log()) == "bd"
+    assert repo.t(f"git diff --quiet {sha} HEAD")
+
+
+def test_squash_to_resume(repo: Git):
+    repo.c("a")
+    repo.c("x", content="x")
+    repo.c("b")
+    repo.c("X", filename="x", content="x\nX")
+    repo.c("c")
+    sha = repo.sha("HEAD")
+    repo.s("git squash --fixup :/X --to :/a; [[ $? = 2 ]]")
+    repo.w("x", "X")
+    repo.s("git add -u")
+    repo.s("git squash --continue")
+    assert "".join(repo.log()) == "axbc"
+    assert repo.t(f"git diff --quiet {sha} HEAD")
+
+
+def test_squash_to_abort(repo: Git):
+    repo.c("a")
+    repo.c("x", content="x")
+    repo.c("X", filename="x", content="x\nX")
+    sha = repo.sha("HEAD")
+    repo.s("git squash --fixup :/X --to :/a; [[ $? = 2 ]]")
+    repo.s("git squash --abort")
+    assert repo.sha("HEAD") == sha
+    assert repo.is_clean()

@@ -235,6 +235,9 @@ Check out a queue branch associated with the current historiography branch.
 `git-swap` reverses the order of two adjacent commits, while holding the
 final content constant.
 
+`git swap COMMIT --to TARGET` swaps COMMIT down or up the stack, one commit
+at a time, until it is next to TARGET.
+
 When a swap conflicts, `--squash` combines the two commits instead.   The
 combined message is opened in your editor; `--no-edit-message` keeps it as
 is, and `--message`/`-m` or `--file`/`-F` replace it without an editor.
@@ -279,6 +282,10 @@ With `--up` it squashes the commit into the one *after* it instead.  The
 commit being squashed into is the one that survives, so `--up` keeps the
 author of the later of the two commits, where a plain squash keeps the
 earlier one's.  The earlier message still comes first either way.
+
+`git squash COMMIT --to TARGET` swaps COMMIT until it is next to TARGET, and
+then squashes it into TARGET.  TARGET is the commit that survives.  If a swap
+conflicts, resolve it and continue with `git squash --continue`.
 
 The combined message is opened in your editor; `--no-edit` keeps it as is,
 and `--message`/`-m` or `--file`/`-F` replace it without an editor.  With

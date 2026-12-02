@@ -847,3 +847,90 @@ def test_status_no_squash_hint(repo: Git):
     out = repo.so("git swap --status")
     assert "Unmerged paths:" in out
     assert "--squash" not in out
+
+
+def test_swap_to_down(repo: Git):
+    for c in "abcdefg":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("git swap :/f --to :/b")
+    assert repo.t(f"git diff --exit-code {sha} HEAD")
+    assert "".join(repo.log()) == "abfcdeg"
+
+
+def test_swap_to_down_from_head(repo: Git):
+    for c in "abcdefg":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("git swap --to :/c")
+    assert repo.t(f"git diff --exit-code {sha} HEAD")
+    assert "".join(repo.log()) == "abcgdef"
+
+
+def test_swap_to_up(repo: Git):
+    for c in "abcdefg":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("git swap :/b --to :/f")
+    assert repo.t(f"git diff --exit-code {sha} HEAD")
+    assert "".join(repo.log()) == "acdebfg"
+
+
+def test_swap_to_root(repo: Git):
+    for c in "abcd":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("git swap :/a --to :/d")
+    assert repo.t(f"git diff --exit-code {sha} HEAD")
+    assert "".join(repo.log()) == "bcad"
+    repo.s("git swap :/d --to :/b")
+    assert repo.t(f"git diff --exit-code {sha} HEAD")
+    assert "".join(repo.log()) == "bdca"
+    assert all("temp" not in branch for branch in repo.branches())
+
+
+def test_swap_to_adjacent(repo: Git):
+    for c in "abc":
+        repo.c(c)
+    repo.s("git swap :/c --to :/b", check_error="already adjacent")
+    repo.s("git swap :/b --to :/c", check_error="already adjacent")
+    repo.s("git swap :/b --to :/b", check_error="itself")
+    assert "".join(repo.log()) == "abc"
+
+
+def test_swap_to_resume(repo: Git):
+    for c in "abcd":
+        repo.c(c)
+    repo.c("B", filename="b", content="b\nB")
+    for c in "ef":
+        repo.c(c)
+    sha = repo.sha("HEAD")
+    repo.s("git swap :/B --to :/a; [[ $? = 2 ]]")
+    repo.w("b", "B")
+    repo.s("git add -u")
+    repo.s("git swap --continue")
+    assert repo.t(f"git diff --exit-code {sha} HEAD")
+    assert "".join(repo.log()) == "aBbcdef"
+
+
+def test_swap_to_no_edit_fails(repo: Git):
+    "Without --edit, a conflict short of TARGET fails, rather than stopping there"
+    for c in "abcd":
+        repo.c(c)
+    repo.c("B", filename="b", content="b\nB")
+    sha = repo.sha("HEAD")
+    repo.s("git swap --no-edit --to :/a", check_error="Swap failed")
+    assert repo.sha("HEAD") == sha
+    assert repo.is_clean()
+
+
+def test_swap_to_baseline(repo: Git):
+    for c in "abc":
+        repo.c(c)
+    repo.s("git branch upstream && git branch --set-upstream-to=upstream")
+    repo.c("d")
+    sha = repo.sha("HEAD")
+    repo.s("git swap --to :/a", check_error="baseline")
+    assert repo.sha("HEAD") == sha
+    repo.s("git swap --force --to :/a")
+    assert "".join(repo.log()) == "adbc"

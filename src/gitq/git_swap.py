@@ -16,6 +16,7 @@ from .continuations import (
     PickCherries,
     Resume,
     Heading,
+    Step,
     undefer_message,
 )
 from . import continuations
@@ -184,6 +185,22 @@ class OrSquash(Continuation):
 
 
 @dataclass
+class SquashHead(Step):
+    "Squash HEAD into HEAD^, or with `up`, HEAD^ into HEAD."
+
+    up: bool = False
+    fixup: bool = False
+    message: str = ""
+    edit: bool = True
+
+    def run(self) -> None:
+        with OrSquash(head=self.git.sha("HEAD"), stop=False):
+            if self.fixup:
+                raise Fixup(up=self.up)
+            raise Squash(message=self.message, edit=self.edit, up=self.up)
+
+
+@dataclass
 class SwapCheckpoint(Continuation):
     "Restore git state if swap failed."
 
@@ -201,11 +218,18 @@ class SwapCheckpoint(Continuation):
 
 @dataclass
 class KeepGoing(Continuation):
-    "After ...AB has been swapped to ...BA, keep trying to push B down further."
+    """
+    After ...AB has been swapped to ...BA, keep trying to push B down further.
+
+    With `to`, stop once B is just above that commit, and fail rather than
+    stop short of it.  Then run `then`, with B checked out.
+    """
 
     baselines: List[Sha]
     cherries: List[Sha] = field(default_factory=list)
     edit: bool = field(default=False)
+    to: Sha | None = field(default=None)
+    then: Step | None = field(default=None)
 
     @contextmanager
     def impl(self) -> Iterator[None]:
@@ -217,41 +241,69 @@ class KeepGoing(Continuation):
                     B = self.git.unique_parent(A)
                     self.cherries = [A.sha] + self.cherries
                     self.git.checkout(B.sha)
+                    if self.to is not None and B.parents == [self.to]:
+                        break
                     swap_or_squash(
                         edit=self.edit, git=self.git, baselines=self.baselines, stop=True
                     )
-            except (SwapFailed, MergeFound, Stop):
-                for cherry in self.cherries:
-                    cherry_pick(self.git.commit(cherry), git=self.git)
-                return
+            except SwapFailed:
+                if self.to is not None:
+                    raise
+            except (MergeFound, Stop):
+                pass
+            else:
+                if self.then:
+                    self.then.run()
+        for cherry in self.cherries:
+            cherry_pick(self.git.commit(cherry), git=self.git)
 
 
 @dataclass
 class KeepGoingUp(Continuation):
+    """
+    Pick the cherries one at a time, swapping each one down past the commit
+    being moved up.
+
+    With `to`, stop when that is the next cherry, and fail rather than stop
+    short of it.  Then pick it, and run `then`.
+    """
 
     cherries: List[Sha]
     edit: bool = field(default=False)
+    to: Sha | None = field(default=None)
+    then: Step | None = field(default=None)
 
     @contextmanager
     def impl(self) -> Iterator:
         with handles(Stop):
             try:
                 yield  # check out base commit
-                while self.cherries:
+                while self.cherries and self.cherries[0] != self.to:
                     cherry, *self.cherries = self.cherries
                     self.git.cmd(["git", "cherry-pick", "--quiet", "--allow-empty", cherry])
                     swap_or_squash(git=self.git, edit=self.edit, baselines=[], stop=True)
-            except (Stop, SwapFailed):
+            except SwapFailed:
+                if self.to is not None:
+                    raise
+            except Stop:
                 pass
+            else:
+                if self.then:
+                    cherry, *self.cherries = self.cherries
+                    self.git.cmd(["git", "cherry-pick", "--quiet", "--allow-empty", cherry])
+                    self.then.run()
         for cherry in self.cherries:
             self.git.cmd(["git", "cherry-pick", "--quiet", "--allow-empty", cherry])
 
 
-def collect_cherries(commit: Optional[Commit], *, git: Git) -> List[Sha]:
+def collect_cherries(
+    commit: Optional[Commit], *, git: Git, head: Optional[Commit] = None
+) -> List[Sha]:
+    "The commits above `commit`, up to and including `head` (HEAD by default), oldest first."
     if not commit:
         return list()
     cherries: List[Sha] = list()
-    head = git.commit("HEAD")
+    head = head or git.commit("HEAD")
     while True:
         if head.sha == commit.sha:
             return list(reversed(cherries))
@@ -303,6 +355,47 @@ def swap_or_squash(*, edit: bool = False, git: Git, baselines: List[Sha], stop: 
         swap(edit=edit, git=git, baselines=baselines)
 
 
+def swap_to(
+    commit: Commit,
+    target: Commit,
+    *,
+    git: Git,
+    edit: bool,
+    baselines: List[Sha],
+    then: Step | None = None,
+) -> None:
+    """
+    Swap `commit` down (or up) the stack until it is just above (or below)
+    `target`.  Then run `then`, with the two of them as HEAD and HEAD^.
+    """
+    if commit.sha == target.sha:
+        raise UserError("Error: a commit can't be swapped to itself")
+    if git.is_ancestor(target.sha, commit.sha):
+        between = collect_cherries(target, git=git, head=commit)[:-1]
+        for sha in between:
+            if sha in baselines:
+                raise UserError(f"Error: can't swap past the baseline {git.commit(sha).summary}")
+        if not between and not then:
+            raise UserError("Error: the commits are already adjacent")
+        with edit_commit(commit, git=git):
+            if not between:
+                assert then
+                then.run()
+                return
+            with KeepGoing(edit=edit, baselines=baselines, to=target.sha, then=then):
+                swap_or_squash(edit=edit, git=git, baselines=baselines, stop=True)
+    elif git.is_ancestor(commit.sha, target.sha):
+        cherries = collect_cherries(commit, git=git)
+        if target.sha not in cherries:
+            raise UserError(f"Error: {target.summary} is not on the current branch")
+        if cherries[0] == target.sha and not then:
+            raise UserError("Error: the commits are already adjacent")
+        with KeepGoingUp(edit=edit, cherries=cherries, to=target.sha, then=then):
+            git.checkout(commit.sha)
+    else:
+        raise UserError(f"Error: {commit.summary} and {target.summary} are not in one line")
+
+
 class Main(continuations.Main):
 
     tool = "git-swap"
@@ -336,6 +429,11 @@ class Main(continuations.Main):
         )
         parser.add_argument(
             "--up", action="store_true", help="swap the given commit with the one above it"
+        )
+        parser.add_argument(
+            "--to",
+            metavar="TARGET",
+            help="swap COMMIT down or up the stack until it is next to TARGET",
         )
         parser.add_argument(
             "--abort", action="store_true", help="give up and restore git to original state"
@@ -377,6 +475,9 @@ class Main(continuations.Main):
         if sum(bool(x) for x in mode_args) > 1:
             parser.error("use only one of --continue, --abort, --stop, --status, or --squash")
 
+        if args.to and (args.up or args.keep_going):
+            parser.error("--to can't be used with --up or --keep-going")
+
         if given_message(args) and not args.squash:
             parser.error("--message, --file and --no-edit-message are only for --squash")
 
@@ -409,7 +510,12 @@ class Main(continuations.Main):
                         baselines = [upstream]
                     else:
                         baselines = []
-                    self.swap_down(args, baselines)
+                    if args.to:
+                        commit = self.git.commit(args.commit or "HEAD")
+                        target = self.git.commit(args.to)
+                        swap_to(commit, target, git=self.git, edit=args.edit, baselines=baselines)
+                    else:
+                        self.swap_down(args, baselines)
 
     def swap_down(self, args, baselines: List[Sha]) -> None:
         commit = self.git.commit(args.commit) if args.commit else None

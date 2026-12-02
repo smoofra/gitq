@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 
 
+import sys
 import argparse
+from typing import NoReturn
 
 from . import continuations
-from .continuations import EditBranch
+from .continuations import Abort, EditBranch
 from .git import UserError
+from .output import Output
 from .git_swap import (
     collect_cherries,
     edit_commit,
-    OrSquash,
-    Fixup,
+    SquashHead,
+    SwapFailed,
+    swap_to,
     add_message_args,
     given_message,
     squash_from_args,
@@ -26,6 +30,11 @@ being squashed into is the one that survives, so --up keeps the author of
 the later of the two commits, where a plain squash keeps the earlier one's.
 The earlier message still comes first either way.
 
+With --to TARGET, first swaps COMMIT down or up the stack until it is
+next to TARGET, and then squashes COMMIT into TARGET.  TARGET is the
+commit that survives, as with --up.  If a swap conflicts, resolve it and
+continue with `git squash --continue`.
+
 With --fixup/-f, the message of the commit being squashed is discarded and
 only the message of the one it is squashed into is kept (like git commit
 --fixup).
@@ -35,26 +44,75 @@ only the message of the one it is squashed into is kept (like git commit
 class Main(continuations.Main):
 
     tool = "git-squash"
+    continue_command = "git squash --continue"
+
+    def __call__(self) -> NoReturn:
+        try:
+            super().__call__()
+        except SwapFailed as e:
+            Output.print(e)
+            sys.exit(1)
 
     def main(self):
         parser = argparse.ArgumentParser(
             description=description, formatter_class=argparse.RawDescriptionHelpFormatter
         )
-        parser.add_argument("commit", metavar="COMMIT")
+        parser.add_argument("commit", metavar="COMMIT", nargs="?")
         parser.add_argument("--fixup", "-f", action="store_true")
         parser.add_argument(
             "--up",
             action="store_true",
             help="squash COMMIT into the commit after it, rather than the one before",
         )
+        parser.add_argument(
+            "--to",
+            metavar="TARGET",
+            help="swap COMMIT until it is next to TARGET, then squash it into TARGET",
+        )
+        parser.add_argument(
+            "--continue",
+            "-c",
+            action="store_true",
+            dest="resume",
+            help="resume after conflicts have been resolved",
+        )
+        parser.add_argument(
+            "--abort", action="store_true", help="give up and restore git to original state"
+        )
         add_message_args(parser, "--no-edit")
         args = parser.parse_args()
+
+        if args.resume or args.abort:
+            if args.commit or args.resume and args.abort:
+                parser.error("--continue and --abort take no other arguments")
+            self.resume(Abort() if args.abort else None)
+            return
+
+        if not args.commit:
+            parser.error("the following arguments are required: COMMIT")
 
         if given_message(args) and args.fixup:
             parser.error("--message, --file and --no-edit are not used with --fixup")
 
+        if args.to and args.up:
+            parser.error("--to can't be used with --up")
+
         with self.setup():
             commit = self.git.commit(args.commit)
+            if args.to:
+                target = self.git.commit(args.to)
+                # squashing up into a later TARGET keeps TARGET, like --up does
+                up = self.git.is_ancestor(commit.sha, target.sha)
+                with EditBranch(message="git-squash"):
+                    swap_to(
+                        commit,
+                        target,
+                        git=self.git,
+                        edit=True,
+                        baselines=[],
+                        then=squash_head(args, up=up),
+                    )
+                return
             if args.up:
                 # the same pair of commits as squashing the child down, but
                 # the child is the destination, so its identity survives
@@ -64,11 +122,12 @@ class Main(continuations.Main):
                 commit = self.git.commit(above[0])
             with EditBranch(message="git-squash"):
                 with edit_commit(commit, git=self.git):
-                    with OrSquash(head=commit.sha, stop=False):
-                        if args.fixup:
-                            raise Fixup(up=args.up)
-                        else:
-                            raise squash_from_args(args, up=args.up)
+                    squash_head(args, up=args.up).run()
+
+
+def squash_head(args, *, up: bool) -> SquashHead:
+    squash = squash_from_args(args, up=up)
+    return SquashHead(up=up, fixup=args.fixup, message=squash.message, edit=squash.edit)
 
 
 main = Main()
