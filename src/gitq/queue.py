@@ -386,6 +386,18 @@ class Queue:
                 continue
             yield commit
 
+    def baseline_commit(self) -> Sha:
+        """
+        The commit the queue's patches sit on: the latest merged baselines
+        commit, or with no such commit, the queue's only baseline.
+        """
+        for commit in self.get_commits():
+            if is_merged_baseline(commit):
+                return commit.sha
+        if len(self.qf.baselines) == 1:
+            return self.qf.baselines[0].sha
+        raise UserError("The baselines have not been merged yet.  Run `git queue rebase`.")
+
     def baselines_for_swap(self) -> Iterator[Sha]:
         "return a list of shas that git-swap should not proceed past"
         for b in self.qf.baselines:

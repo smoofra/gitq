@@ -184,6 +184,11 @@ Defer commits do not pin the the queue's own bookkeeping — `.git-queue` and
 
 Print the current operation status.
 
+### `git queue baseline`
+
+Print the sha of the commit the queue's patches sit on: the commit that
+merged the baselines, or the baseline itself if there is only one.
+
 ### `git queue save-patch`
 
 Abort the cherry-pick that conflicted, save that commit as a patch file

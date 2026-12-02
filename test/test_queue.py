@@ -564,3 +564,51 @@ def test_status_git_rebase(repo: Git):
     assert "A git rebase is in progress." in out
     assert "rebasing side onto " + repo.abbrev(repo.sha("master")) + " m2" in out
     assert "stopped at " + repo.abbrev(repo.sha("side")) + " s1 (commit 1 of 1)" in out
+
+
+def test_baseline_after_init(repo: Git):
+    repo.c("0")
+    repo.s("git checkout -b base")
+    repo.c("base1")
+    repo.s("git checkout -b q")
+    repo.s("git queue init base")
+    repo.c("patch1")
+    assert repo.so("git queue baseline") == repo.sha("refs/heads/base")
+
+
+def test_baseline_merged(repo: Git):
+    repo.c("0")
+    repo.s("git checkout -b one")
+    repo.c("one")
+    repo.s("git checkout -b two HEAD^")
+    repo.c("two")
+    repo.s("git queue init -b q one two")
+    repo.c("patch1")
+    repo.c("patch2")
+    assert repo.so("git queue baseline") == repo.sha("HEAD~2")
+    assert repo.commit("HEAD~2").message.startswith("merged baselines")
+
+
+def test_baseline_bare(repo: Git):
+    repo.c("0")
+    repo.s("git checkout -b base")
+    repo.c("base1")
+    repo.s("git queue init --bare -b q base")
+    repo.c("patch1")
+    assert repo.so("git queue baseline") == repo.sha("refs/heads/base")
+
+
+def test_baseline_unmerged(repo: Git):
+    repo.c("0")
+    repo.s("git checkout -b one")
+    repo.c("one")
+    repo.s("git checkout -b two HEAD^")
+    repo.c("two")
+    repo.s("git checkout -b q")
+    repo.s("git queue init one two")
+    repo.s("git queue baseline", check_error="not been merged")
+
+
+def test_baseline_not_a_queue(repo: Git):
+    repo.c("0")
+    repo.s("git queue baseline", check_error="not a queue")

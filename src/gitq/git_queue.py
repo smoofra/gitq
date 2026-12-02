@@ -146,6 +146,12 @@ class Main(continuations.Main):
         )
 
         subs.add_parser(
+            "baseline",
+            help="print the sha of the baseline commit",
+            description="Print the sha of the commit the queue's patches sit on: the "
+            "commit that merged the baselines, or the baseline itself if there is only one.",
+        )
+        subs.add_parser(
             "status", help="print status", description="Print status of a suspended operation."
         )
         subs.add_parser(
@@ -224,6 +230,12 @@ class Main(continuations.Main):
 
         if args.command == "status":
             self.status()
+            return
+
+        if args.command == "baseline":
+            q = Queue(self.git, bare=DETECT)
+            # plain print, not Output: this is for scripts to read
+            print(q.baseline_commit())
             return
 
         if args.command == "continue":
