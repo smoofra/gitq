@@ -983,7 +983,12 @@ class MergeContinue(Continuation):
         try:
             yield self
         except (Exception, Resume):
-            self.git("merge", "--abort")
+            if self.git.merge_in_progress:
+                # `git merge --abort` refuses if the user modified a file
+                # that the merge had staged.  The repo was clean when we
+                # started, so anything in the worktree belongs to this
+                # merge, and can be thrown away.
+                self.git("reset", "--hard", "HEAD")
             raise
         if self.git.merge_in_progress:
             if self.git.has_unmerged_files():

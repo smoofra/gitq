@@ -1545,3 +1545,33 @@ def test_save_patch_after_second_suspend(repo: Git):
     repo.s("git queue save-patch")
     assert repo.qf.unapplied_patches == ["patches/0-patch.patch"]
     assert repo.log() == ["0", "base1", "base2", "baseline", "save patch"]
+
+
+def test_abort_baseline_merge_with_modified_files(repo: Git):
+    "abort works even if a file the merge staged has been modified in the worktree"
+
+    repo.s("git commit --allow-empty -m0")
+
+    repo.s("git checkout -q -b a master")
+    repo.w("x", "a")
+    repo.s("git add x && git commit -q -m a")
+
+    repo.s("git checkout -q -b b master")
+    repo.w("x", "b")
+    repo.w("z", "z")
+    repo.s("git add x z && git commit -q -m b")
+
+    repo.s("git checkout -q -b q master")
+    repo.s("git queue init a b")
+    repo.c("c")
+    sha = repo.sha("HEAD")
+
+    repo.s("git queue rebase; [[ $? = 2 ]]")
+    # z is cleanly staged by the suspended merge.  Modify it in the worktree.
+    repo.s("git diff --cached --quiet -- z; [[ $? = 1 ]]")
+    repo.w("z", "modified")
+
+    repo.s("git queue abort")
+    assert repo.sha("HEAD") == sha
+    assert repo.so("git symbolic-ref HEAD").strip() == "refs/heads/q"
+    repo.s("! test -f .git/MERGE_HEAD")
