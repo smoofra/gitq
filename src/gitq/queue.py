@@ -533,7 +533,14 @@ class Queue:
                 return key.removeprefix("branch.").removesuffix(".gitq-historiography")
         return None
 
-    def commit(self, *, message: str = "", message_file: str = "", meta_branch: str):
+    def commit(
+        self,
+        *,
+        message: str = "",
+        message_file: str = "",
+        reuse_message: Sha | None = None,
+        meta_branch: str,
+    ):
         sha = self.git.sha("HEAD")
 
         with self.git.temp_index_and_files():
@@ -557,6 +564,8 @@ class Queue:
                 self.git.cmd(["git", "commit", "-m", message])
             elif message_file:
                 self.git.cmd(["git", "commit", "-F", message_file])
+            elif reuse_message:
+                self.git.cmd(["git", "commit", "-C", reuse_message])
             else:
                 self.git.cmd(["git", "commit"], interactive=True)
 

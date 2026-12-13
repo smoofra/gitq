@@ -228,8 +228,10 @@ they were created from.
 
 The historiography branch is named with `--branch`/`-b` the first time, and
 remembered in `branch.<queue>.gitq-historiography` after that.   The commit
-message comes from `--message`/`-m`, or from a file with `--file`/`-F`; with
-neither, your editor is opened.
+message comes from `--message`/`-m`, from a file with `--file`/`-F`, or from
+an existing commit with `--reuse-message`/`-C`, which also reuses that commit's
+author and author date, as `git commit -C` does.  With none of these, your
+editor is opened.
 
 ### `git queue edit`
 

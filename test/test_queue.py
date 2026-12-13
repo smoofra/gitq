@@ -336,6 +336,32 @@ def test_commit_message_from_a_file(repo: Git):
     assert repo.branch() == "q"
 
 
+def test_commit_message_from_a_commit(repo: Git):
+    repo.c("0")
+    repo.s("git branch -m base")
+    repo.s("git checkout -q -b q")
+    repo.c("a")
+    repo.s("git queue init base")
+    repo.s("git queue rebase")
+    repo.s("git queue commit -m first -b mq")
+
+    repo.w("b", "b")
+    repo.s("git add b")
+    repo.s(
+        "GIT_AUTHOR_NAME=Someone GIT_AUTHOR_DATE='1000000000 +0000' "
+        "git commit -q -m 'from a commit' -m 'with a body'"
+    )
+    # HEAD is the queue's, even though the commit is made on the historiography
+    repo.s("git queue commit -C HEAD")
+    assert repo("log", "-1", "--format=%an %at%n%B", "mq").strip() == (
+        "Someone 1000000000\nfrom a commit\n\nwith a body"
+    )
+
+    repo.c("c")
+    repo.s("git queue commit -C nope", check_error="Not a commit: nope")
+    assert repo.branch() == "q"
+
+
 def test_drop_patch(repo: Git):
     repo.c("a")
     repo.s("git branch base HEAD")

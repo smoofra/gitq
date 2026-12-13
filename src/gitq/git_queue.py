@@ -4,7 +4,7 @@ import argparse
 
 import yaml
 
-from .git import Git, GitFailed
+from .git import Git, GitFailed, Sha
 from .queue import (
     QueueFile,
     Baseline,
@@ -209,7 +209,8 @@ class Main(continuations.Main):
             "commit",
             help="commit changes to queue to a historiography",
             description="Commit changes to the queue to a historiography.  Without "
-            "--message or --file, your editor is opened to write the message.",
+            "--message, --file or --reuse-message, your editor is opened to write the "
+            "message.",
         )
         message_args = commit_parser.add_mutually_exclusive_group()
         message_args.add_argument("--message", "-m", type=str, default="", help="commit message")
@@ -219,6 +220,14 @@ class Main(continuations.Main):
             type=str,
             default="",
             help="read the commit message from this file",
+        )
+        message_args.add_argument(
+            "--reuse-message",
+            "-C",
+            type=str,
+            default="",
+            metavar="COMMIT",
+            help="reuse the message and authorship of an existing commit",
         )
         commit_parser.add_argument(
             "--branch", "-b", type=str, default="", help="historiography branch"
@@ -270,6 +279,13 @@ class Main(continuations.Main):
             q = Queue(self.git, bare=DETECT)
             # git runs from the top level, so a relative path wouldn't resolve
             message_file = os.path.abspath(args.file) if args.file else ""
+            reuse: Sha | None = None
+            if args.reuse_message:
+                # resolve it now: committing checks out the historiography, which moves HEAD
+                commit_ref = args.reuse_message + "^{commit}"
+                if not self.git.ref_exists(commit_ref):
+                    raise UserError(f"Not a commit: {args.reuse_message}")
+                reuse = self.git.sha(commit_ref)
             with Heading("Committing changes to queue"):
                 if args.branch:
                     if branch := self.git.branch():
@@ -279,7 +295,12 @@ class Main(continuations.Main):
                     meta = "refs/heads/" + args.branch
                 else:
                     meta = q.historiography_branch()
-                q.commit(message=args.message, message_file=message_file, meta_branch=meta)
+                q.commit(
+                    message=args.message,
+                    message_file=message_file,
+                    reuse_message=reuse,
+                    meta_branch=meta,
+                )
             return
 
         if args.command == "edit":
