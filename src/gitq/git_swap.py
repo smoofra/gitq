@@ -520,17 +520,19 @@ class Main(continuations.Main):
             return
 
         with self.setup():
+            # Look for the baselines before EditBranch detaches HEAD.  A bare
+            # queue is found through its branch, and so is the upstream.
             upstream = self.git.upstream_sha("HEAD")
+            if Queue.is_queue(self.git):
+                baselines = list(Queue(self.git, bare=DETECT).baselines_for_swap())
+            elif upstream and not args.force:
+                baselines = [upstream]
+            else:
+                baselines = []
             with EditBranch(message="git-swap"):
                 if args.up:
                     self.swap_up(args)
                 else:
-                    if Queue.is_queue(self.git):
-                        baselines = list(Queue(self.git, bare=DETECT).baselines_for_swap())
-                    elif upstream and not args.force:
-                        baselines = [upstream]
-                    else:
-                        baselines = []
                     if args.to:
                         commit = self.git.commit(args.commit or "HEAD")
                         target = self.git.commit(args.to)

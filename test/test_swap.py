@@ -127,6 +127,20 @@ def test_keep_going_baseline(repo: Git):
     assert repo.log() == ["a", "b", "X", "initialized queue", "c", "d", "e"]
 
 
+def test_keep_going_bare_queue_baseline(repo: Git):
+    "a bare queue's baseline is found through its branch, even though swap detaches HEAD"
+    for c in "abcde":
+        repo.c(c)
+        if c == "b":
+            repo.s("git queue init --bare HEAD")
+    repo.c("X")
+    sha = repo.sha("HEAD")
+    assert repo.log() == ["a", "b", "c", "d", "e", "X"]
+    repo.s("git swap --keep-going")
+    assert repo.t(f"git diff --exit-code {sha} HEAD")
+    assert repo.log() == ["a", "b", "X", "c", "d", "e"]
+
+
 def test_keep_going_upstream_baseline(repo: Git):
     for c in "abcde":
         repo.w(c, c)
