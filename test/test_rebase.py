@@ -1068,6 +1068,49 @@ def test_use_local_recursive(remote_repo):
     assert local.log() == ["0", "1", "baseline", "a", "baseline", "b"]
 
 
+def test_use_local_loop(remote_repo):
+    """
+    A queue branch that accidentally tracks the remote baseline of its own
+    baseline would need to be rebased before itself.  Explain that rather than
+    recursing forever.
+    """
+    local, remote = remote_repo
+
+    remote.c("0")
+    local.s("git fetch -q origin")
+
+    local.s("git checkout -q --no-track -b C origin/master")
+    local.s("git queue init origin/master")
+    local.c("c")
+
+    # Oops, A tracks origin/master, so it is used in place of C's baseline.
+    local.s("git checkout -q -b A origin/master")
+    local.s("git queue init C")
+    local.c("a")
+
+    remote.c("1")
+    local.s("git checkout -q C")
+    local.c("c2")
+    local.s("git checkout -q A")
+    a = local.sha("A")
+    c = local.sha("C")
+
+    local.s("git queue rebase", check_error="(?s)in a loop.*A -> C -> A")
+    out = local.so("git queue rebase || true")
+    assert "C has origin/master as a baseline, but A tracks origin/master" in out
+    assert "git branch --unset-upstream A" in out
+
+    # nothing was changed
+    assert local.head() == "refs/heads/A"
+    assert local.sha("A") == a
+    assert local.sha("C") == c
+    assert local.so("git status --porcelain") == ""
+
+    local.s("git branch --unset-upstream A")
+    local.s("git queue rebase")
+    assert local.log() == ["0", "1", "baseline", "c", "c2", "baseline", "a"]
+
+
 def test_no_use_local_recursive(remote_repo):
     local, remote = remote_repo
 

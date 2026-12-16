@@ -682,11 +682,13 @@ class RebaseBranch(Step):
 
     ref: Ref
     opts: RebaseOptions
+    # The branches whose rebases are waiting on this one, outermost first.
+    chain: List[Ref] = field(default_factory=list)
 
     def run(self):
         with Output.heading(f"rebasing branch {self.ref}"), CheckoutBranch(self.ref):
             q = Queue(self.git, bare=DETECT)
-            Rebase(self.opts, bare=q.bare).run()
+            Rebase(self.opts, bare=q.bare, chain=self.chain).run()
 
 
 @contextmanager
@@ -736,10 +738,8 @@ class RebaseOne(Step):
         if self.opts.refresh:
             for b in self.onto:
                 if local := local_branch_for_baseline(b, git=self.git, opts=self.opts):
-                    assert b.ref and b.remote
                     branch = self.git.abbrev_symbolic(local)
-                    remote = self.git.find_remote(b.remote) or b.remote
-                    tracked = f"{remote}/{b.ref.removeprefix('refs/heads/')}"
+                    tracked = tracked_name(b, git=self.git)
                     Output.print(
                         f"Using local branch {branch}, which tracks {tracked}, as a baseline."
                         f"  Pass --no-local to use {tracked} instead."
@@ -930,24 +930,35 @@ class Rebase(Step):
 
     opts: RebaseOptions
     bare: Branch | None
+    # The branches whose rebases are waiting on this one, outermost first.
+    chain: List[Ref] = field(default_factory=list)
 
     def run(self) -> None:
         steps: List[Step] = list()
 
         q = Queue(self.git, bare=self.bare)
+        head = self.git.head()
+        chain = self.chain + [head]
+
+        def rebase_first(branch: Ref) -> None:
+            if branch in chain:
+                cycle = chain[chain.index(branch) :] + [branch]
+                raise UserError(explain_rebase_cycle(cycle, git=self.git, opts=self.opts))
+            steps.append(RebaseBranch(branch, self.opts.for_recurse(), chain=chain))
+
         if self.opts.refresh:
             for baseline in q.qf.baselines:
                 if baseline.remote:
                     if self.opts.use_local:
                         branch = self.git.find_local(baseline.ref, baseline.remote)
-                        if branch == self.git.head():
+                        if branch == head:
                             continue  # can happen if current branch is set to track a baseline
                         if branch and q.needs_rebase(branch, git=self.git, opts=self.opts):
-                            steps.append(RebaseBranch(branch, self.opts.for_recurse()))
+                            rebase_first(branch)
                     continue
                 if q.needs_rebase(baseline.ref, git=self.git, opts=self.opts):
                     assert baseline.ref
-                    steps.append(RebaseBranch(baseline.ref, opts=self.opts.for_recurse()))
+                    rebase_first(baseline.ref)
 
         if (
             not self.opts.force
@@ -1253,6 +1264,51 @@ def local_branch_for_baseline(baseline: Baseline, *, git: Git, opts: RebaseOptio
     if baseline.ref is None or not baseline.remote or not opts.use_local:
         return None
     return git.find_local(baseline.ref, baseline.remote)
+
+
+def explain_rebase_cycle(cycle: List[Ref], *, git: Git, opts: RebaseOptions) -> str:
+    """
+    Explain why rebasing the queues in cycle would never end.  Each branch in
+    the cycle has the next one as a baseline, and the last is the same as the
+    first.  This is usually caused by a branch accidentally tracking a remote
+    baseline, which then gets used in place of that baseline.
+    """
+    names = [git.abbrev_symbolic(ref) for ref in cycle]
+    lines = [
+        "Cannot rebase: these queues are baselines of each other, in a loop,",
+        "so each one would need to be rebased before the other.",
+        "",
+        "  " + " -> ".join(names),
+        "",
+    ]
+    trackers = list()
+    for ref, name, next_ref, next_name in zip(cycle, names, cycle[1:], names[1:]):
+        qf = Queue.qf_for_ref(ref, git=git)
+        for b in qf.baselines if qf else ():
+            if b.remote and local_branch_for_baseline(b, git=git, opts=opts) == next_ref:
+                tracked = tracked_name(b, git=git)
+                lines.append(
+                    f"{name} has {tracked} as a baseline, but {next_name} tracks {tracked},"
+                    f" so {next_name} is used in its place."
+                )
+                if next_name not in trackers:
+                    trackers.append(next_name)
+    if trackers:
+        lines.append("")
+        lines.append("If that was not intended, stop tracking it with:")
+        lines.append("")
+        for name in trackers:
+            lines.append(f"  git branch --unset-upstream {name}")
+        lines.append("")
+        lines.append("Or pass --no-local to use the remote branches as baselines instead.")
+    return "\n".join(lines)
+
+
+def tracked_name(baseline: Baseline, *, git: Git) -> str:
+    "The remote-tracking name of a remote baseline, like origin/master"
+    assert baseline.ref and baseline.remote
+    remote = git.find_remote(baseline.remote) or baseline.remote
+    return f"{remote}/{baseline.ref.removeprefix('refs/heads/')}"
 
 
 def refresh_baseline(baseline: Baseline, *, git: Git, opts: RebaseOptions) -> Baseline:
