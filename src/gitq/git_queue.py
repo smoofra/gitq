@@ -15,6 +15,7 @@ from .queue import (
     message,
     RebaseOptions,
     NotAQueue,
+    lift,
 )
 from .output import Output
 from .continuations import Abort, UserError, Heading, Skip, SavePatch, Defer
@@ -140,6 +141,16 @@ class Main(continuations.Main):
             dest="use_local",
             help="use remote baselines even if a local branch tracks them",
         )
+
+        lift_parser = subs.add_parser(
+            "lift",
+            help="move patches from the top of a baseline into the queue",
+            description="Move COMMIT and every patch above it from the top of one of the "
+            "queue's baselines into the bottom of the queue, holding the queue's content "
+            "constant.  With no COMMIT, lift just the top patch.  The baseline must be a "
+            "local branch, and it is rewritten without the lifted patches.",
+        )
+        lift_parser.add_argument("commit", nargs="?", metavar="COMMIT")
 
         subs.add_parser(
             "tidy", help="normalize .git-queue file", description="Normalize .git-queue file."
@@ -347,6 +358,10 @@ class Main(continuations.Main):
                 else:
                     q = Queue(self.git, qf=qf, bare=None)
                 q.init(branch=args.branch)
+
+            if args.command == "lift":
+                lift(Queue(self.git, bare=DETECT), args.commit)
+                return
 
             if args.command == "apply":
                 q = Queue(self.git, bare=DETECT)

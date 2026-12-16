@@ -7,11 +7,23 @@ from functools import cached_property
 import email.utils
 import os
 import re
+import subprocess
 
 import yaml
 
 from .output import Output
-from .git import Git, Commit, GitFailed, UserError, Sha, Ref, Branch, GITQ_TYPE, GITQ_BODY_LINES
+from .git import (
+    Git,
+    Commit,
+    GitFailed,
+    UserError,
+    Sha,
+    Ref,
+    Branch,
+    GITQ_TYPE,
+    GITQ_BODY_LINES,
+    split_author,
+)
 from .continuations import (
     EditBranch,
     Step,
@@ -724,6 +736,8 @@ class RebaseOne(Step):
     opts: RebaseOptions
     bare: Branch | None
     onto: List[Baseline] | None = None
+    # Commits lifted out of a baseline, to be picked before the queue's own patches.
+    lifted: List[Sha] = field(default_factory=list)
 
     def run(self):
         old_q = Queue(self.git, bare=self.bare)
@@ -767,11 +781,15 @@ class RebaseOne(Step):
                     bare=q.bare,
                     old_head=self.git.sha(head),
                 ),
-                FindAndPickCherries(head, old_q.qf.baselines, self.bare),
+                FindAndPickCherries(head, old_q.qf.baselines, self.bare, lifted=self.lifted),
             )
 
         if old_sha:
-            diff = self.git.cmd(["git", "diff", "--name-only", old_sha, "HEAD"]).strip()
+            # The baselines may be recorded differently, but nothing else should change.
+            exclude = [f":!{path}" for path in q.bookkeeping_paths]
+            diff = self.git.cmd(
+                ["git", "diff", "--name-only", old_sha, "HEAD", "--", ".", *exclude]
+            ).strip()
             if diff:
                 Output.print(f"Warning: content changed!\n{diff}\n")
 
@@ -904,10 +922,14 @@ class FindAndPickCherries(Step):
     head: Ref | Sha
     old_baselines: List[Baseline]
     bare: Branch | None
+    # Commits that were in a baseline, but are now to be picked into the queue.
+    # find_patches can't find these, because they are in the old baseline.
+    lifted: List[Sha] = field(default_factory=list)
 
     def run(self) -> None:
         patches = list(Queue.find_patches(self.head, self.old_baselines, "HEAD", git=self.git))
-        with QueuePickCherries(cherries=[b.sha for b in patches], bare=self.bare, edit=True):
+        cherries = list(self.lifted) + [b.sha for b in patches]
+        with QueuePickCherries(cherries=cherries, bare=self.bare, edit=True):
             pass
 
 
@@ -1327,3 +1349,142 @@ def refresh_baseline(baseline: Baseline, *, git: Git, opts: RebaseOptions) -> Ba
         return Baseline(git.commit(fetched).sha, baseline.ref, baseline.remote)
     else:
         return Baseline(git.commit(baseline.ref).sha, baseline.ref, None)
+
+
+@dataclass
+class UpdateRef(Step):
+    "Move ref from old to new, failing if it has moved in the meantime."
+
+    ref: Ref
+    new: Sha
+    old: Sha
+    reason: str
+
+    def run(self) -> None:
+        self.git("update-ref", "-m", self.reason, self.ref, self.new, self.old)
+
+
+def worktree_branches(git: Git) -> List[Ref]:
+    "The branches that are checked out in some worktree."
+    out = git("worktree", "list", "--porcelain", quiet=True)
+    return [
+        line.removeprefix("branch ") for line in out.splitlines() if line.startswith("branch ")
+    ]
+
+
+def replay_in_memory(commit: Commit, onto: Sha, *, git: Git) -> Sha:
+    "Cherry-pick commit onto onto, without touching the index or worktree."
+    p = subprocess.run(
+        [
+            "git",
+            "merge-tree",
+            "--write-tree",
+            "--no-messages",
+            f"--merge-base={commit.parents[0]}",
+            onto,
+            commit.sha,
+        ],
+        cwd=git.directory,
+        env=git.env,
+        capture_output=True,
+        text=True,
+    )
+    if p.returncode != 0:
+        raise UserError(f"Cannot lift past {commit.summary}: it does not apply without them.")
+    tree = p.stdout.split("\n", 1)[0].strip()
+    author = split_author(commit.author)
+    committer = split_author(commit.committer)
+    with git.temp_env(
+        GIT_AUTHOR_NAME=author.name,
+        GIT_AUTHOR_EMAIL=author.email,
+        GIT_AUTHOR_DATE=author.date,
+        GIT_COMMITTER_NAME=committer.name,
+        GIT_COMMITTER_EMAIL=committer.email,
+        GIT_COMMITTER_DATE=committer.date,
+    ) as g:
+        return Sha(g("commit-tree", tree, "-p", onto, "-m", commit.message, quiet=True).strip())
+
+
+def lift(q: Queue, commit_arg: str | None) -> None:
+    """
+    Move patches from the top of one of the queue's baselines into the bottom
+    of the queue.   The baseline must be a local branch.   COMMIT and every
+    patch above it are lifted, or just the top patch if no COMMIT is given.
+
+    The queue is rebased onto the baseline without those patches, and they are
+    picked first, so everything above them lands on the same content as
+    before.  The baseline branch is moved only once that has succeeded.
+    """
+    git = q.git
+    if q.is_historiography:
+        raise UserError("Cannot lift into a historiography")
+    commit = git.commit(commit_arg + "^{commit}") if commit_arg else None
+
+    local = [
+        b for b in q.qf.baselines if b.ref and b.ref.startswith("refs/heads/") and not b.remote
+    ]
+    if commit:
+        candidates = [b for b in local if git.is_ancestor(commit.sha, of=b.sha)]
+        if not candidates:
+            raise UserError(f"{commit.summary} is not in any local branch baseline of this queue.")
+    else:
+        candidates = local
+        if not candidates:
+            raise UserError("This queue has no baselines that are local branches to lift from.")
+    if len(candidates) > 1:
+        names = ", ".join(git.abbrev_symbolic(b.ref) for b in candidates if b.ref)
+        what = f"{commit.summary} is in" if commit else "Lift from which baseline?  There are"
+        raise UserError(f"{what} more than one baseline: {names}.  Name a commit to lift.")
+    (baseline,) = candidates
+    assert baseline.ref
+    name = git.abbrev_symbolic(baseline.ref)
+
+    if git.sha(baseline.ref) != baseline.sha or not git.is_ancestor(baseline.sha):
+        raise UserError(
+            f"{name} has changed since this queue was rebased.  Run `git queue rebase`."
+        )
+    if baseline.ref in worktree_branches(git):
+        raise UserError(f"{name} is checked out in a worktree, so it cannot be changed.")
+
+    # If the baseline is itself a queue, don't lift anything out of its baselines.
+    bqf = Queue.qf_for_ref(baseline.ref, git=git)
+    floor = [b.sha for b in bqf.baselines] if bqf else []
+
+    # Walk down the baseline's patches, from the top, to the commit to lift.
+    lifted: List[Commit] = []
+    kept: List[Commit] = []  # the baseline's own bookkeeping, which stays in it
+    c = git.commit(baseline.sha)
+    while True:
+        if (
+            not c.parents
+            or c.is_merge
+            or is_merged_baseline(c)
+            or any(git.is_ancestor(c.sha, of=f) for f in floor)
+        ):
+            if commit:
+                raise UserError(f"{commit.summary} is not one of {name}'s patches.")
+            raise UserError(f"{name} has no patches to lift.")
+        if from_this_tool(c) and not is_defer(c):
+            if commit and c.sha == commit.sha:
+                raise UserError(f"{commit.summary} is bookkeeping, not a patch.")
+            kept.append(c)
+        else:
+            lifted.append(c)
+            if commit is None or c.sha == commit.sha:
+                break
+        c = git.commit(c.parents[0])
+
+    new_sha = c.parents[0]
+    for k in reversed(kept):
+        new_sha = replay_in_memory(k, new_sha, git=git)
+
+    onto = [replace(b, sha=new_sha) if b is baseline else b for b in q.qf.baselines]
+    opts = RebaseOptions(onto=onto, force=True, refresh=False)
+    lifted.reverse()
+    with Heading(f"Lifting from {name}"):
+        for x in lifted:
+            Output.print("  ", x.summary)
+        progn(
+            RebaseOne(opts, bare=q.bare, lifted=[x.sha for x in lifted]),
+            UpdateRef(baseline.ref, new_sha, baseline.sha, reason="git-queue lift"),
+        )

@@ -148,6 +148,20 @@ Add one or more baselines and rebase.
 
 Remove one or more baselines and rebase.
 
+### `git queue lift [COMMIT]`
+
+Move COMMIT, and every patch above it, from the top of one of the queue's
+baselines into the bottom of the queue.  With no COMMIT, lift just the top
+patch of the baseline.  The baseline must be a local branch.
+
+The queue is rebased onto the baseline without the lifted patches, with them
+picked first, so every patch above them lands on the same content as before.
+Then the baseline branch is rewritten without them.  Queues other than this one
+that are based on the baseline will lose the lifted patches when they rebase.
+
+To lift a patch that is not at the top of its baseline, first move it there
+with `git swap COMMIT --to`, in the baseline branch.
+
 ### `git queue continue`
 
 Resume a suspended operation.
