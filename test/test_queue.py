@@ -552,7 +552,7 @@ def _diverged(repo: Git) -> None:
 
 def test_status_no_operation(repo: Git):
     repo.c("a")
-    assert repo.so("git queue status") == "no gitq operation in progress"
+    assert repo.so("git queue status") == "No GitQ operation in progress"
 
 
 def test_status_git_cherry_pick(repo: Git):

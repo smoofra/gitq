@@ -762,8 +762,8 @@ class RebaseOne(Step):
         else:
             q.qf.baselines = list(self.onto)
 
-        if self.opts.to_bare and (branch := self.git.branch()):
-            q.bare = branch
+        if self.opts.to_bare and (current := self.git.branch()):
+            q.bare = current
             q.save_queuefile()
         if self.opts.to_bare is False:
             if q.bare:

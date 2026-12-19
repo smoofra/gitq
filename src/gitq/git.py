@@ -540,8 +540,8 @@ class Git:
         if (merge_heads := self._read_state("MERGE_HEAD")) is not None:
             lines.append("A git merge is in progress.")
             into = self.branch() or self.abbrev(self.sha("HEAD"))
-            for sha in merge_heads.split():
-                lines.append(f"  merging {self._describe(sha)}")
+            for merge_head in merge_heads.split():
+                lines.append(f"  merging {self._describe(merge_head)}")
             lines.append(f"     into {into}")
             return lines
 
