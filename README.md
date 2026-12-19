@@ -2,13 +2,17 @@
 
 ## Description
 
-This is my second attempt to make a git-based patch queue tool.
+GitQ is a tool can help you composing and maintainin a well-organized queue of
+patches against a baseline codebase.
 
 It's similar to [`git-pq`][gitpq], [Quilt][quilt], [Stacked Git][stgit],
 [TopGit][topgit], [Mercurial Queues][mq], and others.
 
-The goal is to assist the user in composing, and maintaining a
-well-organized queue of patches against a baseline codebase.
+## Installation
+
+```
+pip install gitq
+```
 
 ## Use cases
 
